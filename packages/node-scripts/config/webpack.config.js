@@ -527,19 +527,37 @@ module.exports = webpackEnv => {
       }),
       new StatsWriterPlugin({
         stats: ['chunks', 'entrypoints', 'children'],
-        transform(data) {
+        transform(data, { compiler: compilation } = {}) {
           try {
+            // The names files are emitted under. A worker a child compilation (worker-loader) emitted can be renamed
+            // afterwards in this compilation: PublicPathPlugin rewrites the public path in it (workers that load a
+            // .wasm / asset do), RealContentHashPlugin then gives it a new [contenthash] and updates the code that
+            // loads it — the child compilation's stats keep the old name, which is in no build. Such a name is
+            // mapped to the emitted file that differs only in its hash.
+            const emitted = new Set((compilation?.getAssets?.() ?? []).map(a => a.name));
+            const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const finalName = file => {
+              if (!emitted.size || emitted.has(file)) return file;
+              const pattern = new RegExp(`^${file.split(/[0-9a-f]{8,}/).map(escapeRe).join('[0-9a-f]{8,}')}$`);
+              const hits = [...emitted].filter(n => pattern.test(n));
+              return hits.length === 1 ? hits[0] : file;
+            };
+            const emittedNames = c => ({
+              ...c,
+              files: (c.files ?? []).map(finalName),
+              auxiliaryFiles: (c.auxiliaryFiles ?? []).map(finalName),
+            });
             // Chunk ids are unique only within one compilation: chunks of child compilations (worker-loader) get a
             // scope of their own. mini-css-extract-plugin's child compilations (one per CSS module, entry "child",
             // so every one has the same deterministic chunk id) only evaluate the CSS — the main compilation emits
             // it — and are left out.
-            const chunks = data.chunks.map(c => ({ ...c, scope: '' }));
+            const chunks = data.chunks.map(c => ({ ...emittedNames(c), scope: '' }));
             (data.children ?? [])
               .filter(child => !/^mini-css-extract-plugin\b/.test(child.name ?? ''))
               .forEach((child, i) =>
                 chunks.push(
                   ...(child.chunks ?? []).map(c => ({
-                    ...c,
+                    ...emittedNames(c),
                     scope: `${child.name ?? 'child'}#${i}|`,
                   })),
                 ),
