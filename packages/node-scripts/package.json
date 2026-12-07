@@ -1,6 +1,6 @@
 {
   "name": "@design-express/node-scripts",
-  "version": "3.0.4+2611270354",
+  "version": "3.0.5+2612071413",
   "description": "Design Express™ Fabrica node development Tools and Scripts",
   "engines": {
     "node": ">=22.15.0"

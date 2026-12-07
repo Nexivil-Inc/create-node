@@ -529,9 +529,21 @@ module.exports = webpackEnv => {
         stats: ['chunks', 'entrypoints', 'children'],
         transform(data) {
           try {
-            const chunks = data.chunks;
-            const children = data.children;
-            if (children) chunks.push(...children.map(i => i.chunks).flat());
+            // Chunk ids are unique only within one compilation: chunks of child compilations (worker-loader) get a
+            // scope of their own. mini-css-extract-plugin's child compilations (one per CSS module, entry "child",
+            // so every one has the same deterministic chunk id) only evaluate the CSS — the main compilation emits
+            // it — and are left out.
+            const chunks = data.chunks.map(c => ({ ...c, scope: '' }));
+            (data.children ?? [])
+              .filter(child => !/^mini-css-extract-plugin\b/.test(child.name ?? ''))
+              .forEach((child, i) =>
+                chunks.push(
+                  ...(child.chunks ?? []).map(c => ({
+                    ...c,
+                    scope: `${child.name ?? 'child'}#${i}|`,
+                  })),
+                ),
+              );
 
             const entrypoints = chunks.filter(
               ({ initial, runtime, files }) =>
@@ -552,12 +564,15 @@ module.exports = webpackEnv => {
                   parents,
                   runtime,
                   children,
+                  scope,
                 },
               ) => {
                 for (let _runtime of runtime) {
-                  if (collector.has(`${_runtime}::${id}`)) {
-                    const merged = collector.get(`${_runtime}::${id}`);
-                    merged.initial = merged.initia || initial;
+                  const key = `${scope}${_runtime}::${id}`;
+                  const merged = collector.get(key);
+                  if (merged) {
+                    // the same chunk listed twice in one compilation: keep the union
+                    merged.initial = merged.initial || initial;
                     merged.entry = merged.entry || entry;
                     merged.names = [...new Set([...merged.names, ...names])];
                     merged.files = [...new Set([...merged.files, ...files])];
@@ -573,11 +588,9 @@ module.exports = webpackEnv => {
                     merged.children = [
                       ...new Set([...merged.children, ...children]),
                     ];
-                    console.warn(
-                      `'ID : ${_runtime}::${id}' is duplicated! \n This is the '@design/express/node-scripts' bug.`,
-                    );
+                    continue;
                   }
-                  collector.set(`${_runtime}::${id}`, {
+                  collector.set(key, {
                     initial,
                     entry,
                     names,
@@ -587,6 +600,7 @@ module.exports = webpackEnv => {
                     parents,
                     runtime,
                     children,
+                    scope,
                   });
                 }
                 return collector;
@@ -605,7 +619,8 @@ module.exports = webpackEnv => {
                 auxiliaryFiles = [],
                 children = [],
                 runtime = [],
-              } = refinedChunks.get(id);
+                scope = '',
+              } = refinedChunks.get(id) ?? {};
 
               const _dependencies = [...files];
               const _assets = [...auxiliaryFiles];
@@ -613,19 +628,18 @@ module.exports = webpackEnv => {
               if (children?.length > 0) {
                 for (let _runtime of runtime) {
                   for (let childID of children) {
-                    if (ancestor.has(`${_runtime}::${childID}`)) {
+                    const childKey = `${scope}${_runtime}::${childID}`;
+                    if (ancestor.has(childKey)) {
                       const ancestorArr = [...ancestor];
                       _circularDependency.set(
-                        `${_runtime}::${childID}`,
-                        ancestorArr.slice(
-                          ancestorArr.indexOf(`${_runtime}::${childID}`),
-                        ),
+                        childKey,
+                        ancestorArr.slice(ancestorArr.indexOf(childKey)),
                       );
                       continue;
                     } else {
                       const { chunks, assets } = injectDependecyInfo(
-                        `${_runtime}::${childID}`,
-                        new Set([...ancestor, `${_runtime}::${childID}`]),
+                        childKey,
+                        new Set([...ancestor, childKey]),
                       );
                       _dependencies.push(...chunks);
                       _assets.push(...assets);
@@ -652,13 +666,13 @@ module.exports = webpackEnv => {
             }
 
             return JSON.stringify(
-              entrypoints.reduce((collector, { names, runtime, id }) => {
+              entrypoints.reduce((collector, { names, runtime, id, scope }) => {
                 const _chunks = [];
                 const _assets = [];
                 for (let _runtime of runtime) {
                   const { chunks, assets } = injectDependecyInfo(
-                    `${_runtime}::${id}`,
-                    new Set([`${_runtime}::${id}`]),
+                    `${scope}${_runtime}::${id}`,
+                    new Set([`${scope}${_runtime}::${id}`]),
                   );
                   _chunks.push(...chunks);
                   _assets.push(...assets);
