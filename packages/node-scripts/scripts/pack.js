@@ -10,6 +10,7 @@ process.on('unhandledRejection', err => {
 
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const tar = require('tar');
 const fs = require('fs');
@@ -46,7 +47,8 @@ async function pack() {
   const sink = fs.createWriteStream(output);
   sink.write(header);
   await pipeline(
-    tar.c({ gzip: false, portable: true, noMtime: true, preservePaths: false, cwd: paths.appPath }, entries),
+    // tar >= 8 returns a web ReadableStream (no `file` option); adapt it to a Node stream
+    Readable.fromWeb(tar.create({ portable: true, noMtime: true, preservePaths: false, cwd: paths.appPath }, entries)),
     zlib.createZstdCompress({ params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } }),
     sink,
   );

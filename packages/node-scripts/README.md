@@ -58,6 +58,25 @@ node-scripts no longer bundles ESLint. New projects from `@design-express/node-t
 (`eslint.config.mjs`, `npm run lint`). Existing projects can delete `"eslintConfig"` from `package.json` and copy that
 file plus its devDependencies (`eslint@9`, `@eslint/js@9`, `eslint-plugin-react`, `eslint-plugin-react-hooks`, `globals`).
 
+## `npm audit` in projects
+
+`npm audit` in a project reports `css-what` ≤ 8.0.0 (moderate; GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942,
+GHSA-9j36-46c5-8qff) through `svgo`, which `@svgr/webpack` and `cssnano` (`css-minimizer-webpack-plugin`) use. No `svgo`
+release accepts the fixed `css-what` yet, and npm applies `overrides` only from the project's own `package.json`, not
+from node-scripts'. Add them to the project's `package.json` (yarn: the same entries under `resolutions`) and run
+`npm install`:
+
+```json
+"overrides": {
+  "css-select": "^7.0.0",
+  "css-what": "^8.1.0"
+}
+```
+
+Both are ESM-only; `svgo` loads them with `require()`, which the required Node.js ≥ 22.15 supports. Don't use
+`npm audit fix --force` for this: with no fixed `svgo` it can only offer a downgrade. Remove the overrides once `svgo`
+depends on `css-what` ≥ 8.1.0.
+
 ## Compatibility notes (3.0)
 
 - `runtime.js` is patched for the Fabrica installer (`x_fi`, `fetcher("./"+id)`, chunk field names). The patch is
